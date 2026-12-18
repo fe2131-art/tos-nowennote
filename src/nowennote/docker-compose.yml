@@ -1,0 +1,82 @@
+# ============================================================
+# Nowen Note 1.6.5 (#920, wave109 draft)
+# - Upstream image cropflre/nowen-note:v1.6.5 (Hub tag API,
+#   measured by the scout 2026-12-18: amd64 114,597,662 B /
+#   arm64 114,374,073 B, pushed 2026-12-14; manifest digest
+#   sha256:38e782be628e...). GPL-3.0 (LICENSE raw at main,
+#   35,149 B, sha256 3972dc9744f6..., saved as
+#   upstream-LICENSE.txt). Repo: github.com/cropflre/nowen-note.
+# - Single container, one published port: the offline-first
+#   workspace web UI (3001 inside the container) at
+#   http://<NAS>:19535/. Node backend + embedded SQLite
+#   (DB_PATH=/app/data/nowen-note.db), no external DB.
+# - Data layout (Dockerfile at main, verified 2026-12-19):
+#   WORKDIR /app, EXPOSE 3001, VOLUME ["/app/data"],
+#   ENTRYPOINT ["/sbin/tini", "--",
+#   "/usr/local/bin/docker-entrypoint.sh"],
+#   CMD ["node", "backend/dist/index.hardened.js"].
+#   This package binds ONE path:
+#   /Volume1/DockerAppData/__APP_ID__:/app/data.
+# - Auth (README L107-114, scout): default administrator
+#   admin / admin123; the README instructs changing it
+#   immediately after first login. The packaged default is
+#   therefore authenticated, NOT unauthenticated. The
+#   first-login password-change flow is [UNVERIFIED] and
+#   must be boot-checked by Worker A.
+# - Non-root (Dockerfile at main, verified 2026-12-19):
+#   no USER directive, but L123 keeps the official node
+#   image's node user (uid/gid 1000) explicitly "compatible
+#   with --user node deployments". The entrypoint does no
+#   chown / su-exec / privilege drop: it mkdirs /app/data,
+#   generates a random JWT_SECRET into /app/data/.jwt_secret
+#   (chmod 600) when unset, runs startup-check.js, then execs
+#   node directly. user: "1000:1000" is therefore the
+#   upstream-supported shape, but live startup as uid 1000
+#   is [UNVERIFIED] and pending the Worker A boot check.
+# - Healthcheck: the image's own HEALTHCHECK (Dockerfile
+#   L180-181) is node fetch of /api/health; this package
+#   uses the same probe verbatim (interval 10s, timeout 5s,
+#   retries 12, start_period 30s).
+# - Updater: EXCLUDED. The upstream updater is a separate
+#   --profile updater service (the only process that mounts
+#   the Docker socket); the main app never mounts it.
+#   NOWEN_UPDATER_URL is not set, so online upgrade stays
+#   off by default. No docker.sock is mounted.
+# - ffmpeg is bundled (FFMPEG_PATH=/usr/bin/ffmpeg, V6,
+#   local media processing only; exemption not required).
+# - MCP server (packages/nowen-mcp) is optional and works
+#   only within a Personal API Token's scope; AI connections
+#   are operator-configured. External comms / telemetry are
+#   [UNVERIFIED] and pending Worker A.
+# - No secrets are set in environment on purpose: no
+#   password, no token, no JWT secret. The entrypoint
+#   generates the JWT secret on first start and persists it
+#   under /app/data. TZ + DB_PATH + PORT only.
+# ============================================================
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: cropflre/nowen-note:v1.6.5
+    container_name: __APP_ID__
+    restart: unless-stopped
+    environment:
+      - TZ=Etc/UTC
+      - DB_PATH=/app/data/nowen-note.db
+      - PORT=3001
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__:/app/data
+    ports:
+      - "19535:3001"
+    user: "1000:1000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "const p=process.env.PORT||'3001';fetch('http://127.0.0.1:'+p+'/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 19535
+    protocol: http
